@@ -55,11 +55,12 @@ var lines = []Line{
 }
 
 type model struct {
-	cursor int
-	scroll int
-	lines  []Line
-	width  int
-	height int
+	cursor    int
+	scroll    int
+	maxScroll int
+	lines     []Line
+	width     int
+	height    int
 }
 
 var (
@@ -91,11 +92,11 @@ func fetchLine(l Line) Line {
 	return l
 }
 
-func (m model) Init() tea.Cmd {
+func (m *model) Init() tea.Cmd {
 	return nil
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		switch msg.String() {
@@ -112,11 +113,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.scroll = 0
 			}
 		case "ctrl+d", "d":
-			m.scroll += 10
+			if m.scroll < m.maxScroll {
+				m.scroll += 10
+				if m.scroll > m.maxScroll {
+					m.scroll = m.maxScroll
+				}
+			}
 		case "ctrl+u", "u":
-			m.scroll -= 10
-			if m.scroll < 0 {
-				m.scroll = 0
+			if m.scroll > 0 {
+				m.scroll -= 10
+				if m.scroll < 0 {
+					m.scroll = 0
+				}
 			}
 		case "r":
 			for i := range m.lines {
@@ -130,7 +138,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) View() string {
+func (m *model) View() string {
 	leftWidth := 28
 	rightWidth := m.width - leftWidth - 5
 	if rightWidth < 20 {
@@ -208,11 +216,12 @@ func (m model) View() string {
 	rightContent := right.String()
 	rightLines := strings.Split(rightContent, "\n")
 	maxLines := contentHeight - 2
-	if m.scroll > len(rightLines)-maxLines {
-		m.scroll = len(rightLines) - maxLines
+	m.maxScroll = len(rightLines) - maxLines
+	if m.maxScroll < 0 {
+		m.maxScroll = 0
 	}
-	if m.scroll < 0 {
-		m.scroll = 0
+	if m.scroll > m.maxScroll {
+		m.scroll = m.maxScroll
 	}
 	end := m.scroll + maxLines
 	if end > len(rightLines) {
@@ -242,7 +251,7 @@ func main() {
 	for i := range lines {
 		lines[i] = fetchLine(lines[i])
 	}
-	p := tea.NewProgram(model{lines: lines}, tea.WithAltScreen())
+	p := tea.NewProgram(&model{lines: lines}, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fmt.Println(err)
 	}
