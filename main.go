@@ -1,0 +1,248 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+const baseURL = "https://www3.jrhokkaido.co.jp/webunkou/json/senku/senku_%02d.json"
+
+type Train struct {
+	Name   string `json:"name"`
+	HaEki  string `json:"haEki"`
+	HaTime string `json:"haTime"`
+	ToEki  string `json:"toEki"`
+	ToTime string `json:"toTime"`
+	Jokyo  string `json:"jokyo"`
+}
+
+type Gaikyo struct {
+	Time   string `json:"time"`
+	Title  string `json:"title"`
+	Honbun string `json:"honbun"`
+}
+
+type Day struct {
+	DateText    string   `json:"dateText"`
+	Gaikyo      []Gaikyo `json:"gaikyo"`
+	UnkyuTrains []Train  `json:"unkyuTrains"`
+	ChienTrains []Train  `json:"chienTrains"`
+}
+
+type Response struct {
+	Time  string `json:"time"`
+	Today Day    `json:"today"`
+}
+
+type Line struct {
+	ID       int
+	Name     string
+	Response *Response
+}
+
+var lines = []Line{
+	{ID: 1, Name: "特急列車"},
+	{ID: 2, Name: "エアポート"},
+	{ID: 3, Name: "函館・千歳線"},
+	{ID: 4, Name: "学園都市線"},
+}
+
+type model struct {
+	cursor int
+	scroll int
+	lines  []Line
+	width  int
+	height int
+}
+
+var (
+	normalStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	delayStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
+	suspendStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
+	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15"))
+	borderStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+)
+
+func fetchLine(l Line) Line {
+	resp, err := http.Get(fmt.Sprintf(baseURL, l.ID))
+	if err != nil {
+		return l
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return l
+	}
+	// Remove BOM if present
+	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
+	var r Response
+	if json.Unmarshal(body, &r) == nil {
+		l.Response = &r
+	}
+	return l
+}
+
+func (m model) Init() tea.Cmd {
+	return nil
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case "up", "k":
+			if m.cursor > 0 {
+				m.cursor--
+				m.scroll = 0
+			}
+		case "down", "j":
+			if m.cursor < len(m.lines)-1 {
+				m.cursor++
+				m.scroll = 0
+			}
+		case "ctrl+d", "d":
+			m.scroll += 10
+		case "ctrl+u", "u":
+			m.scroll -= 10
+			if m.scroll < 0 {
+				m.scroll = 0
+			}
+		case "r":
+			for i := range m.lines {
+				m.lines[i] = fetchLine(m.lines[i])
+			}
+		}
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+	}
+	return m, nil
+}
+
+func (m model) View() string {
+	leftWidth := 28
+	rightWidth := m.width - leftWidth - 5
+	if rightWidth < 20 {
+		rightWidth = 40
+	}
+	contentHeight := m.height - 4
+	if contentHeight < 10 {
+		contentHeight = 15
+	}
+
+	// Left pane
+	var left strings.Builder
+	left.WriteString(titleStyle.Render("札幌近郊 運行情報") + "\n\n")
+	for i, l := range m.lines {
+		status := "正常"
+		style := normalStyle
+		if l.Response != nil {
+			hasUnkyu := len(l.Response.Today.UnkyuTrains) > 0
+			hasChien := len(l.Response.Today.ChienTrains) > 0
+			if hasUnkyu && hasChien {
+				status = "運休/遅延"
+				style = suspendStyle
+			} else if hasUnkyu {
+				status = "運休あり"
+				style = suspendStyle
+			} else if hasChien {
+				status = "遅延あり"
+				style = delayStyle
+			}
+		}
+		cursor := "  "
+		nameStyle := lipgloss.NewStyle()
+		if i == m.cursor {
+			cursor = "> "
+			nameStyle = selectedStyle
+		}
+		left.WriteString(fmt.Sprintf("%s%s %s\n", cursor, nameStyle.Render(l.Name), style.Render(status)))
+	}
+	left.WriteString("\n" + borderStyle.Render("j/k:選択 u/d:scroll r:更新 q:終了"))
+
+	// Right pane
+	var right strings.Builder
+	l := m.lines[m.cursor]
+	right.WriteString(titleStyle.Render(l.Name) + "\n")
+	right.WriteString(borderStyle.Render(strings.Repeat("─", rightWidth-2)) + "\n")
+
+	if l.Response == nil {
+		right.WriteString("データ取得中...")
+	} else {
+		if len(l.Response.Today.Gaikyo) > 0 {
+			g := l.Response.Today.Gaikyo[0]
+			honbun := strings.ReplaceAll(g.Honbun, "<BR>", "\n")
+			right.WriteString(honbun + "\n\n")
+		}
+		if len(l.Response.Today.UnkyuTrains) > 0 {
+			right.WriteString(suspendStyle.Render("【運休】") + "\n")
+			for _, t := range l.Response.Today.UnkyuTrains {
+				right.WriteString(fmt.Sprintf("  %s\n  %s %s → %s %s\n  %s\n\n",
+					t.Name, t.HaEki, t.HaTime, t.ToEki, t.ToTime, t.Jokyo))
+			}
+		}
+		if len(l.Response.Today.ChienTrains) > 0 {
+			right.WriteString(delayStyle.Render("【遅延】") + "\n")
+			for _, t := range l.Response.Today.ChienTrains {
+				right.WriteString(fmt.Sprintf("  %s\n  %s %s → %s %s\n  %s\n\n",
+					t.Name, t.HaEki, t.HaTime, t.ToEki, t.ToTime, t.Jokyo))
+			}
+		}
+		if len(l.Response.Today.UnkyuTrains) == 0 && len(l.Response.Today.ChienTrains) == 0 {
+			right.WriteString(normalStyle.Render("平常運転"))
+		}
+	}
+
+	// Apply scroll and height limit to right pane
+	rightContent := right.String()
+	rightLines := strings.Split(rightContent, "\n")
+	maxLines := contentHeight - 2
+	if m.scroll > len(rightLines)-maxLines {
+		m.scroll = len(rightLines) - maxLines
+	}
+	if m.scroll < 0 {
+		m.scroll = 0
+	}
+	end := m.scroll + maxLines
+	if end > len(rightLines) {
+		end = len(rightLines)
+	}
+	visibleLines := rightLines[m.scroll:end]
+
+	// Style panes with borders
+	leftPane := lipgloss.NewStyle().
+		Width(leftWidth).
+		Height(contentHeight).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("8")).
+		Render(left.String())
+
+	rightPane := lipgloss.NewStyle().
+		Width(rightWidth).
+		Height(contentHeight).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("8")).
+		Render(strings.Join(visibleLines, "\n"))
+
+	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
+}
+
+func main() {
+	for i := range lines {
+		lines[i] = fetchLine(lines[i])
+	}
+	p := tea.NewProgram(model{lines: lines}, tea.WithAltScreen())
+	if _, err := p.Run(); err != nil {
+		fmt.Println(err)
+	}
+}
