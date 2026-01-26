@@ -63,10 +63,11 @@ type model struct {
 }
 
 var (
-	normalStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
-	delayStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
-	suspendStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
+	normalStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	delayStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
+	suspendStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	suspendDelayStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
+	selectedStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
 	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15"))
 	borderStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 )
@@ -151,7 +152,7 @@ func (m model) View() string {
 			hasChien := len(l.Response.Today.ChienTrains) > 0
 			if hasUnkyu && hasChien {
 				status = "運休/遅延"
-				style = suspendStyle
+				style = suspendDelayStyle
 			} else if hasUnkyu {
 				status = "運休あり"
 				style = suspendStyle
