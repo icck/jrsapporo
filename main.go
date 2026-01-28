@@ -216,7 +216,23 @@ func (m *model) View() string {
 	rightContent := right.String()
 	rightLines := strings.Split(rightContent, "\n")
 	maxLines := contentHeight - 2
-	m.maxScroll = len(rightLines) - maxLines
+	// Wrap long lines to fit within rightWidth
+	var wrappedLines []string
+	for _, line := range rightLines {
+		if lipgloss.Width(line) <= rightWidth-2 {
+			wrappedLines = append(wrappedLines, line)
+		} else {
+			for len(line) > 0 {
+				cut := rightWidth - 2
+				if cut > len(line) {
+					cut = len(line)
+				}
+				wrappedLines = append(wrappedLines, line[:cut])
+				line = line[cut:]
+			}
+		}
+	}
+	m.maxScroll = len(wrappedLines) - maxLines
 	if m.maxScroll < 0 {
 		m.maxScroll = 0
 	}
@@ -224,10 +240,10 @@ func (m *model) View() string {
 		m.scroll = m.maxScroll
 	}
 	end := m.scroll + maxLines
-	if end > len(rightLines) {
-		end = len(rightLines)
+	if end > len(wrappedLines) {
+		end = len(wrappedLines)
 	}
-	visibleLines := rightLines[m.scroll:end]
+	visibleLines := wrappedLines[m.scroll:end]
 
 	// Style panes with borders
 	leftPane := lipgloss.NewStyle().
