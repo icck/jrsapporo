@@ -266,7 +266,11 @@ func (m *model) View() tea.View {
 	// Right pane
 	var right strings.Builder
 	l := m.lines[m.cursor]
-	right.WriteString(titleStyle.Render(l.Name) + "\n")
+	title := titleStyle.Render(l.Name)
+	if l.Response != nil && l.Response.Time != "" {
+		title += "  " + borderStyle.Render("最終更新: "+l.Response.Time)
+	}
+	right.WriteString(title + "\n")
 	right.WriteString(borderStyle.Render(strings.Repeat("─", rightWidth-2)) + "\n")
 
 	if l.Loading && l.Response == nil {
