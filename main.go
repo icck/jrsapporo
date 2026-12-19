@@ -138,6 +138,47 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func wrapLine(line string, maxWidth int) []string {
+	if maxWidth <= 0 || lipgloss.Width(line) <= maxWidth {
+		return []string{line}
+	}
+	var out []string
+	var cur strings.Builder
+	curWidth := 0
+	runes := []rune(line)
+	for i := 0; i < len(runes); {
+		// Preserve ANSI escape sequences without counting width
+		if runes[i] == '\x1b' && i+1 < len(runes) && runes[i+1] == '[' {
+			j := i + 2
+			for j < len(runes) && !((runes[j] >= 'A' && runes[j] <= 'Z') || (runes[j] >= 'a' && runes[j] <= 'z')) {
+				j++
+			}
+			if j < len(runes) {
+				j++
+			}
+			for k := i; k < j; k++ {
+				cur.WriteRune(runes[k])
+			}
+			i = j
+			continue
+		}
+		r := runes[i]
+		w := lipgloss.Width(string(r))
+		if curWidth > 0 && curWidth+w > maxWidth {
+			out = append(out, cur.String())
+			cur.Reset()
+			curWidth = 0
+		}
+		cur.WriteRune(r)
+		curWidth += w
+		i++
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
 func (m *model) View() tea.View {
 	leftWidth := 28
 	rightWidth := m.width - leftWidth - 5
@@ -219,18 +260,7 @@ func (m *model) View() tea.View {
 	// Wrap long lines to fit within rightWidth
 	var wrappedLines []string
 	for _, line := range rightLines {
-		if lipgloss.Width(line) <= rightWidth-2 {
-			wrappedLines = append(wrappedLines, line)
-		} else {
-			for len(line) > 0 {
-				cut := rightWidth - 2
-				if cut > len(line) {
-					cut = len(line)
-				}
-				wrappedLines = append(wrappedLines, line[:cut])
-				line = line[cut:]
-			}
-		}
+		wrappedLines = append(wrappedLines, wrapLine(line, rightWidth-2)...)
 	}
 	m.maxScroll = len(wrappedLines) - maxLines
 	if m.maxScroll < 0 {
