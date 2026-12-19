@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 const baseURL = "https://www3.jrhokkaido.co.jp/webunkou/json/senku/senku_%02d.json"
@@ -98,7 +98,7 @@ func (m *model) Init() tea.Cmd {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -138,7 +138,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *model) View() string {
+func (m *model) View() tea.View {
 	leftWidth := 28
 	rightWidth := m.width - leftWidth - 5
 	if rightWidth < 20 {
@@ -260,14 +260,16 @@ func (m *model) View() string {
 		BorderForeground(lipgloss.Color("8")).
 		Render(strings.Join(visibleLines, "\n"))
 
-	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
+	v := tea.NewView(lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane))
+	v.AltScreen = true
+	return v
 }
 
 func main() {
 	for i := range lines {
 		lines[i] = fetchLine(lines[i])
 	}
-	p := tea.NewProgram(&model{lines: lines}, tea.WithAltScreen())
+	p := tea.NewProgram(&model{lines: lines})
 	if _, err := p.Run(); err != nil {
 		fmt.Println(err)
 	}
