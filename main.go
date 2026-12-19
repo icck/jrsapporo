@@ -7,12 +7,16 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-const baseURL = "https://www3.jrhokkaido.co.jp/webunkou/json/senku/senku_%02d.json"
+var (
+	baseURL    = "https://www3.jrhokkaido.co.jp/webunkou/json/senku/senku_%02d.json"
+	httpClient = &http.Client{Timeout: 10 * time.Second}
+)
 
 type Train struct {
 	Name   string `json:"name"`
@@ -45,6 +49,13 @@ type Line struct {
 	ID       int
 	Name     string
 	Response *Response
+	Err      error
+	Loading  bool
+}
+
+type lineFetchedMsg struct {
+	index int
+	line  Line
 }
 
 var lines = []Line{
@@ -74,26 +85,47 @@ var (
 )
 
 func fetchLine(l Line) Line {
-	resp, err := http.Get(fmt.Sprintf(baseURL, l.ID))
+	l.Loading = false
+	resp, err := httpClient.Get(fmt.Sprintf(baseURL, l.ID))
 	if err != nil {
+		l.Err = err
 		return l
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		l.Err = fmt.Errorf("HTTP %d", resp.StatusCode)
+		return l
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		l.Err = err
 		return l
 	}
 	// Remove BOM if present
 	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
 	var r Response
-	if json.Unmarshal(body, &r) == nil {
-		l.Response = &r
+	if err := json.Unmarshal(body, &r); err != nil {
+		l.Err = err
+		return l
 	}
+	l.Response = &r
+	l.Err = nil
 	return l
 }
 
+func fetchAllLinesCmd(ls []Line) tea.Cmd {
+	cmds := make([]tea.Cmd, len(ls))
+	for i, l := range ls {
+		idx, line := i, l
+		cmds[i] = func() tea.Msg {
+			return lineFetchedMsg{index: idx, line: fetchLine(line)}
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
 func (m *model) Init() tea.Cmd {
-	return nil
+	return fetchAllLinesCmd(m.lines)
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -128,8 +160,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "r":
 			for i := range m.lines {
-				m.lines[i] = fetchLine(m.lines[i])
+				m.lines[i].Loading = true
 			}
+			return m, fetchAllLinesCmd(m.lines)
+		}
+	case lineFetchedMsg:
+		if msg.index >= 0 && msg.index < len(m.lines) {
+			m.lines[msg.index] = msg.line
 		}
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -196,7 +233,13 @@ func (m *model) View() tea.View {
 	for i, l := range m.lines {
 		status := "正常"
 		style := normalStyle
-		if l.Response != nil {
+		if l.Loading && l.Response == nil {
+			status = "取得中..."
+			style = borderStyle
+		} else if l.Err != nil {
+			status = "取得失敗"
+			style = suspendStyle
+		} else if l.Response != nil {
 			hasUnkyu := len(l.Response.Today.UnkyuTrains) > 0
 			hasChien := len(l.Response.Today.ChienTrains) > 0
 			if hasUnkyu && hasChien {
@@ -226,9 +269,16 @@ func (m *model) View() tea.View {
 	right.WriteString(titleStyle.Render(l.Name) + "\n")
 	right.WriteString(borderStyle.Render(strings.Repeat("─", rightWidth-2)) + "\n")
 
-	if l.Response == nil {
+	if l.Loading && l.Response == nil {
+		right.WriteString("データ取得中...")
+	} else if l.Err != nil && l.Response == nil {
+		right.WriteString(suspendStyle.Render(fmt.Sprintf("データ取得に失敗しました: %v", l.Err)))
+	} else if l.Response == nil {
 		right.WriteString("データ取得中...")
 	} else {
+		if l.Err != nil {
+			right.WriteString(suspendStyle.Render(fmt.Sprintf("更新に失敗しました: %v", l.Err)) + "\n\n")
+		}
 		if len(l.Response.Today.Gaikyo) > 0 {
 			g := l.Response.Today.Gaikyo[0]
 			honbun := strings.ReplaceAll(g.Honbun, "<BR>", "\n")
@@ -297,7 +347,7 @@ func (m *model) View() tea.View {
 
 func main() {
 	for i := range lines {
-		lines[i] = fetchLine(lines[i])
+		lines[i].Loading = true
 	}
 	p := tea.NewProgram(&model{lines: lines})
 	if _, err := p.Run(); err != nil {
